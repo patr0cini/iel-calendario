@@ -1,4 +1,8 @@
-// GET /ics?token={token}&ministry={slug|all} — iCalendar feed (PROMPT.md §6).
+// GET /ics?feed={personal link}&ministry={slug|all|mine} — iCalendar feed
+// GET /ics?token={token}&ministry={slug|all}               (PROMPT.md §6)
+//
+// `feed` is the personal subscription link from the app (see _shared/feeds.ts);
+// `ministry=mine` is only for it: the services where that person serves.
 //
 // This is the main channel for volunteers: they have no Microsoft licence, so
 // they subscribe to this URL in Google Calendar or on their phone. Calendar
@@ -11,12 +15,14 @@
 
 import { serviceClient } from "../_shared/supabase.ts";
 import { requireIdentity } from "../_shared/identity.ts";
+import { personFromFeed } from "../_shared/feeds.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { HttpError, errorResponse, preflight } from "../_shared/http.ts";
 
 const PRODID = "-//IEL Calendario//PT";
 const UID_DOMAIN = "iel-calendario";
+const APP_URL = "https://app.iel.pt";
 
 // RFC 5545 text escaping.
 function esc(text: string): string {
@@ -75,6 +81,19 @@ function lisbonToUtc(date: string, time: string): Date {
   return new Date(guess.getTime() - offsetMin * 60_000);
 }
 
+interface EventRow {
+  id: string;
+  ministry_id: string;
+  title: string;
+  description: string | null;
+  starts_at: string;
+  ends_at: string;
+  all_day: boolean;
+  location: string | null;
+  status: string;
+  updated_at: string;
+}
+
 const ICS_STATUS: Record<string, string> = {
   proposta: "TENTATIVE",
   confirmada: "CONFIRMED",
@@ -85,11 +104,22 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return preflight(req);
   try {
     if (req.method !== "GET") throw new HttpError(405, "method not allowed");
-    const identity = await requireIdentity(req); // reads ?token=
-    enforceRateLimit(identity.rateKey);
     const db = serviceClient();
     const url = new URL(req.url);
+    const feed = url.searchParams.get("feed");
+
+    // Who is asking: a personal subscription link, or (legacy) an access token.
+    let person: { id: string; full_name: string } | null = null;
+    if (feed) {
+      person = await personFromFeed(db, feed);
+      enforceRateLimit(`feed:${person.id}`);
+    } else {
+      const identity = await requireIdentity(req); // reads ?token=
+      enforceRateLimit(identity.rateKey);
+    }
     const ministryParam = url.searchParams.get("ministry") ?? "all";
+    const mine = ministryParam === "mine";
+    if (mine && !person) throw new HttpError(400, "ministry=mine needs a personal feed link");
 
     const now = new Date();
     const from = new Date(now.getTime() - 60 * 86400_000).toISOString();
@@ -97,7 +127,9 @@ Deno.serve(async (req) => {
 
     let ministryFilter: string | null = null;
     let calName = "Calendário IEL";
-    if (ministryParam !== "all") {
+    if (mine) {
+      calName = "IEL — As minhas escalas";
+    } else if (ministryParam !== "all") {
       const { data: ministry } = await db
         .from("ministries")
         .select("id, name")
@@ -116,16 +148,57 @@ Deno.serve(async (req) => {
     if (ministryFilter) eventsQuery = eventsQuery.eq("ministry_id", ministryFilter);
 
     const [events, services, ministries] = await Promise.all([
-      eventsQuery.order("starts_at"),
+      mine ? Promise.resolve({ data: [] as EventRow[] }) : eventsQuery.order("starts_at").returns<EventRow[]>(),
       db
         .from("services")
-        .select("id, service_date, service_time, label, theme, scripture")
+        .select("id, service_date, service_time, label, theme, scripture, preacher_id, leader_id")
         .gte("service_date", from.slice(0, 10))
         .lte("service_date", to.slice(0, 10))
         .order("service_date"),
       db.from("ministries").select("id, name"),
     ]);
     const ministryName = new Map((ministries.data ?? []).map((m) => [m.id as string, m.name as string]));
+    const serviceIds = (services.data ?? []).map((s) => s.id as string);
+
+    // Roster lines per service: the filtered ministry's team, or my own roles.
+    const roster = new Map<string, string[]>();
+    const addLine = (serviceId: string, line: string) => {
+      const list = roster.get(serviceId) ?? [];
+      if (!list.includes(line)) list.push(line);
+      roster.set(serviceId, list);
+    };
+    if ((ministryFilter || mine) && serviceIds.length > 0) {
+      let q = db
+        .from("service_assignments")
+        .select("service_id, ministry_id, role, sort_order, people(full_name)")
+        .in("service_id", serviceIds)
+        .order("sort_order");
+      q = mine ? q.eq("person_id", person!.id) : q.eq("ministry_id", ministryFilter!);
+      const { data } = await q;
+      for (const a of (data ?? []) as unknown as {
+        service_id: string;
+        ministry_id: string;
+        role: string;
+        people: { full_name: string } | null;
+      }[]) {
+        if (mine) addLine(a.service_id, `${ministryName.get(a.ministry_id) ?? "?"}: ${a.role}`);
+        else addLine(a.service_id, `${a.role}: ${a.people?.full_name ?? "por preencher"}`);
+      }
+    }
+    if (mine && serviceIds.length > 0) {
+      const { data } = await db
+        .from("ebd_assignments")
+        .select("service_id, ebd_classes(name)")
+        .in("service_id", serviceIds)
+        .eq("person_id", person!.id);
+      for (const a of (data ?? []) as unknown as { service_id: string; ebd_classes: { name: string } | null }[]) {
+        addLine(a.service_id, `EBD: ${a.ebd_classes?.name ?? "classe"}`);
+      }
+      for (const s of services.data ?? []) {
+        if (s.preacher_id === person!.id) addLine(s.id as string, "Pregação");
+        if (s.leader_id === person!.id) addLine(s.id as string, "Dirigir o culto");
+      }
+    }
 
     const stamp = utcStamp(now.toISOString());
     const lines: string[] = [
@@ -136,6 +209,9 @@ Deno.serve(async (req) => {
       "METHOD:PUBLISH",
       `X-WR-CALNAME:${esc(calName)}`,
       "X-WR-TIMEZONE:Europe/Lisbon",
+      // Hints for how often to fetch again (Apple and Outlook read these).
+      "REFRESH-INTERVAL;VALUE=DURATION:PT1H",
+      "X-PUBLISHED-TTL:PT1H",
     ];
 
     for (const e of events.data ?? []) {
@@ -160,22 +236,34 @@ Deno.serve(async (req) => {
     }
 
     // Sunday services: part of every feed — the culto belongs to everyone.
+    // "As minhas escalas" keeps only the Sundays where the person serves.
     for (const s of services.data ?? []) {
+      const rosterLines = roster.get(s.id as string) ?? [];
+      if (mine && rosterLines.length === 0) continue;
       const start = lisbonToUtc(s.service_date, s.service_time);
       const end = new Date(start.getTime() + 120 * 60_000); // culto 10:30–12:30
       // First Sunday of the month = communion service.
       const isCeia = Number(s.service_date.slice(8, 10)) <= 7;
       const title = s.label?.trim() || (isCeia ? "Culto de Ceia" : "Culto");
-      const detail = [s.theme && `Tema: ${s.theme}`, s.scripture && `Texto: ${s.scripture}`]
+      const summary = mine
+        ? `${title} — ${rosterLines.join(", ")}`
+        : s.theme ? `${title} — ${s.theme}` : title;
+      const detail = [
+        mine && s.theme && `Tema: ${s.theme}`,
+        !mine && rosterLines.length > 0 && `Escala (${ministryName.get(ministryFilter!) ?? ""}):\n${rosterLines.join("\n")}`,
+        s.scripture && `Texto: ${s.scripture}`,
+        `${APP_URL}/culto/${s.service_date}`,
+      ]
         .filter(Boolean)
-        .join("\n");
+        .join("\n\n");
       lines.push("BEGIN:VEVENT");
       lines.push(`UID:${s.id}@${UID_DOMAIN}`);
       lines.push(`DTSTAMP:${stamp}`);
       lines.push(`DTSTART:${utcStamp(start.toISOString())}`);
       lines.push(`DTEND:${utcStamp(end.toISOString())}`);
-      lines.push(`SUMMARY:${esc(s.theme ? `${title} — ${s.theme}` : title)}`);
-      if (detail) lines.push(`DESCRIPTION:${esc(detail)}`);
+      lines.push(`SUMMARY:${esc(summary)}`);
+      lines.push(`DESCRIPTION:${esc(detail)}`);
+      lines.push(`URL:${APP_URL}/culto/${s.service_date}`);
       lines.push("STATUS:CONFIRMED");
       lines.push("END:VEVENT");
     }

@@ -176,3 +176,7 @@ verify_jwt = false
 [functions.ebd-attendance]
 enabled = true
 verify_jwt = false
+
+[functions.feeds]
+enabled = true
+verify_jwt = false

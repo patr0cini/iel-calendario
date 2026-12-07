@@ -24,6 +24,7 @@ import { TIME_ZONE, isFirstSundayOfMonth } from "../lib/datetime";
 import type { EventInput, EventRow, Ministry } from "../lib/types";
 import { MinistryFilter } from "./MinistryFilter";
 import { EventModal } from "./EventModal";
+import { SubscribeButton } from "./SubscribeButton";
 
 // Sunday service defaults: starts at services.service_time (10:30), shown as a
 // 2-hour block (10:30–12:30). Clicking it opens the order of service.
@@ -258,6 +259,9 @@ export function CalendarPage() {
             onAll={() => setHidden(new Set())}
             onNone={() => setHidden(new Set(session.ministries.map((m) => m.id)))}
           />
+          <div className="mt-4 border-t border-zinc-900/5 pt-4 dark:border-white/10">
+            <SubscribeButton />
+          </div>
         </div>
 
         <div className="card min-w-0 flex-1 p-3 sm:p-5">
