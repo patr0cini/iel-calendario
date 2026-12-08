@@ -17,6 +17,7 @@ import interactionPlugin from "@fullcalendar/interaction";
 import luxonPlugin from "@fullcalendar/luxon3";
 import ptLocale from "@fullcalendar/core/locales/pt";
 
+import { apiFetch } from "../lib/api";
 import { useSession } from "../session/SessionProvider";
 import { useEventsQuery, useEventMutations, type Range } from "../hooks/useEvents";
 import { useServicesQuery } from "../hooks/useServices";
@@ -60,6 +61,12 @@ export function CalendarPage() {
   const [range, setRange] = useState<Range | null>(null);
   const [modal, setModal] = useState<ModalState>(null);
   const [pageError, setPageError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   const [hidden, setHidden] = useState<Set<string>>(() => readStoredHidden());
   useEffect(() => {
@@ -190,19 +197,49 @@ export function CalendarPage() {
     [updateEvent],
   );
 
-  async function handleSave(input: EventInput) {
+  // Emails the chosen people about an event. A failed notice never undoes the
+  // save: the event stays and the page says what went wrong.
+  async function sendNotice(eventId: string, personIds: string[], kind: "novo" | "alterado" | "cancelado" | "apagado") {
+    if (personIds.length === 0) return;
     try {
-      if (modal?.mode === "create") await createEvent.mutateAsync(input);
-      else if (modal?.mode === "edit") await updateEvent.mutateAsync({ id: modal.event.id, patch: input });
-      setModal(null);
+      const r = await apiFetch<{ sent: number; without_email: string[] }>("/event-notify", {
+        method: "POST",
+        body: { event_id: eventId, person_ids: personIds, kind },
+      });
+      setNotice(`Aviso enviado a ${r.sent === 1 ? "1 pessoa" : `${r.sent} pessoas`}.`);
+    } catch (e) {
+      setPageError(`O evento foi guardado, mas o aviso por email falhou: ${errorMessage(e)}`);
+    }
+  }
+
+  async function handleSave(input: EventInput, notify: string[]) {
+    try {
+      if (modal?.mode === "create") {
+        const created = await createEvent.mutateAsync(input);
+        setModal(null);
+        await sendNotice(created.id, notify, "novo");
+      } else if (modal?.mode === "edit") {
+        const wasCancelled = modal.event.status === "cancelada";
+        const updated = await updateEvent.mutateAsync({ id: modal.event.id, patch: input });
+        setModal(null);
+        const kind = updated.status === "cancelada" && !wasCancelled ? "cancelado" : "alterado";
+        await sendNotice(updated.id, notify, kind);
+      }
     } catch (e) {
       setPageError(errorMessage(e));
     }
   }
 
-  async function handleDelete() {
+  async function handleDelete(notify: string[]) {
     if (modal?.mode !== "edit") return;
+    const n = notify.length;
+    const ask = n > 0
+      ? `Apagar este evento? ${n === 1 ? "1 pessoa vai ser avisada" : `${n} pessoas vão ser avisadas`} de que foi cancelado.`
+      : "Apagar este evento?";
+    if (!window.confirm(ask)) return;
     try {
+      // Notify first: once deleted, there is no event left to describe.
+      if (n > 0) await sendNotice(modal.event.id, notify, "apagado");
       await deleteEvent.mutateAsync(modal.event.id);
       setModal(null);
     } catch (e) {
@@ -241,6 +278,12 @@ export function CalendarPage() {
         <div className="mb-3 flex items-center justify-between rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">
           <span>{pageError}</span>
           <button type="button" onClick={() => setPageError(null)} aria-label="Fechar">✕</button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="mb-3 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+          {notice}
         </div>
       )}
 

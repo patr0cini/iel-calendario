@@ -180,3 +180,7 @@ verify_jwt = false
 [functions.feeds]
 enabled = true
 verify_jwt = false
+
+[functions.event-notify]
+enabled = true
+verify_jwt = false

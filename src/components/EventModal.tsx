@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { EventInput, EventRow, EventStatus, Ministry } from "../lib/types";
 import { isoToLocalInput, localInputToIso } from "../lib/datetime";
+import { NotifyPicker } from "./NotifyPicker";
 
 type Mode = "create" | "edit" | "view";
 
@@ -14,8 +15,9 @@ interface EventModalProps {
   defaultEnd?: string; // ISO, for create
   saving?: boolean;
   onClose: () => void;
-  onSave: (input: EventInput) => void;
-  onDelete?: () => void;
+  /** `notify`: people to email about this save (empty = nobody). */
+  onSave: (input: EventInput, notify: string[]) => void;
+  onDelete?: (notify: string[]) => void;
 }
 
 const STATUS_LABELS: Record<EventStatus, string> = {
@@ -37,6 +39,7 @@ export function EventModal(props: EventModalProps) {
   const [status, setStatus] = useState<EventStatus>(event?.status ?? "proposta");
   const [description, setDescription] = useState(event?.description ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [notify, setNotify] = useState<string[]>([]);
 
   const titleRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -63,7 +66,7 @@ export function EventModal(props: EventModalProps) {
       all_day: allDay,
       location: location.trim() || null,
       status,
-    });
+    }, notify);
   }
 
   const heading = mode === "create" ? "Novo evento" : mode === "edit" ? "Editar evento" : title;
@@ -151,13 +154,20 @@ export function EventModal(props: EventModalProps) {
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} disabled={readOnly} rows={3} className={inputClass} />
           </Field>
 
+          {!readOnly && (
+            <div className="rounded-lg bg-zinc-900/[0.03] p-3 dark:bg-white/[0.04]">
+              <span className="mb-2 block text-xs font-medium text-black/60 dark:text-white/60">Avisar por email</span>
+              <NotifyPicker ministryId={ministryId} eventId={event?.id} value={notify} onChange={setNotify} />
+            </div>
+          )}
+
           {error && <p className="text-sm text-red-600">{error}</p>}
         </div>
 
         {!readOnly && (
           <div className="mt-6 flex items-center justify-between">
             {onDelete ? (
-              <button type="button" onClick={onDelete} disabled={saving} className="rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">
+              <button type="button" onClick={() => onDelete(notify)} disabled={saving} className="rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">
                 Apagar
               </button>
             ) : (

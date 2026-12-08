@@ -19,56 +19,10 @@ import { personFromFeed } from "../_shared/feeds.ts";
 import { enforceRateLimit } from "../_shared/ratelimit.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { HttpError, errorResponse, preflight } from "../_shared/http.ts";
+import { PRODID, UID_DOMAIN, addDays, allDayRange, dateOnly, esc, fold, utcStamp } from "../_shared/ical.ts";
 
-const PRODID = "-//IEL Calendario//PT";
-const UID_DOMAIN = "iel-calendario";
 const APP_URL = "https://app.iel.pt";
 const PREACHERS_SLUG = "pregadores";
-
-// RFC 5545 text escaping.
-function esc(text: string): string {
-  return text
-    .replaceAll("\\", "\\\\")
-    .replaceAll(";", "\\;")
-    .replaceAll(",", "\\,")
-    .replaceAll(/\r?\n/g, "\\n");
-}
-
-// RFC 5545 line folding: max 75 octets per line, continuation prefixed by space.
-function fold(line: string): string {
-  const bytes = new TextEncoder().encode(line);
-  if (bytes.length <= 75) return line;
-  const out: string[] = [];
-  let current = "";
-  let currentLen = 0;
-  const limit = () => (out.length === 0 ? 75 : 74); // continuations start with a space
-  for (const ch of line) {
-    const chLen = new TextEncoder().encode(ch).length;
-    if (currentLen + chLen > limit()) {
-      out.push(current);
-      current = "";
-      currentLen = 0;
-    }
-    current += ch;
-    currentLen += chLen;
-  }
-  if (current) out.push(current);
-  return out.join("\r\n ");
-}
-
-function utcStamp(iso: string): string {
-  return new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-}
-
-function dateOnly(iso: string): string {
-  return iso.slice(0, 10).replaceAll("-", "");
-}
-
-function addDays(dateIso: string, days: number): string {
-  const d = new Date(`${dateIso.slice(0, 10)}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 // Europe/Lisbon wall time -> UTC instant. The offset at the same wall time
 // interpreted as UTC is a good first guess; services at 10:30 are never inside
@@ -232,9 +186,10 @@ Deno.serve(async (req) => {
       lines.push(`UID:${e.id}@${UID_DOMAIN}`);
       lines.push(`DTSTAMP:${stamp}`);
       if (e.all_day) {
-        lines.push(`DTSTART;VALUE=DATE:${dateOnly(e.starts_at)}`);
+        const { first, last } = allDayRange(e.starts_at, e.ends_at);
+        lines.push(`DTSTART;VALUE=DATE:${dateOnly(first)}`);
         // DTEND is exclusive for all-day events.
-        lines.push(`DTEND;VALUE=DATE:${dateOnly(addDays(e.ends_at, 1))}`);
+        lines.push(`DTEND;VALUE=DATE:${dateOnly(addDays(last, 1))}`);
       } else {
         lines.push(`DTSTART:${utcStamp(e.starts_at)}`);
         lines.push(`DTEND:${utcStamp(e.ends_at)}`);
