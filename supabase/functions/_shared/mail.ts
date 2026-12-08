@@ -24,12 +24,19 @@ async function graphToken(): Promise<string> {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
+      client_secret: CLIENT_SECRET.trim(),
       scope: "https://graph.microsoft.com/.default",
       grant_type: "client_credentials",
     }),
   });
-  if (!res.ok) throw new HttpError(502, "O Microsoft 365 recusou a autenticação do envio de emails.");
+  if (!res.ok) {
+    // Entra's error codes (e.g. AADSTS7000215 = wrong secret value) — never the secret itself.
+    const detail = await res.json().catch(() => ({}));
+    // Shape only, never the value: a GUID here means the secret's ID was saved instead of its value.
+    const looksLikeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(CLIENT_SECRET.trim());
+    console.error("graph token failed", res.status, `secret len=${CLIENT_SECRET.length} looksLikeId=${looksLikeId} padded=${CLIENT_SECRET !== CLIENT_SECRET.trim()}`, detail.error, detail.error_codes, String(detail.error_description ?? "").split("\r\n")[0]);
+    throw new HttpError(502, "O Microsoft 365 recusou a autenticação do envio de emails.");
+  }
   const data = await res.json();
   cached = { token: data.access_token, until: Date.now() + Number(data.expires_in ?? 3000) * 1000 };
   return cached.token;
