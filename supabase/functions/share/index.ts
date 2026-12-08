@@ -30,10 +30,10 @@ function formatDatePt(dateIso: string): string {
 }
 
 const MOMENT_LABEL: Record<string, string> = {
-  abertura: "Abertura",
+  abertura: "Louvor",
   adoracao: "Adoração",
   ceia: "Ceia",
-  final: "Final",
+  final: "Louvor (final)",
   outro: "Outro",
 };
 
@@ -97,8 +97,9 @@ function ebdHtml(detail: ServiceDetail): string {
   return `<section><h2>Escola Bíblica Dominical</h2>${lessonHtml}${rows ? `<table>${rows}</table>` : ""}</section>`;
 }
 
-// The liturgy outline, matching the app: Boas vindas · Louvor · Leitura e
-// oração · Pregação [· Ceia] · Louvor · Oferta · Anúncios · Despedida.
+// The liturgy outline, matching the app: Boas vindas · Louvor · Leitura
+// bíblica · Adoração · Oração · Pregação [· Ceia] · Louvor · Oferta
+// · Anúncios · Despedida.
 function liturgyHtml(detail: ServiceDetail, isCeia: boolean): string {
   const momentOf = (key: string) => detail.moments.find((m) => m.moment === key);
   const songNames = (moments: string[]) =>
@@ -119,10 +120,10 @@ function liturgyHtml(detail: ServiceDetail, isCeia: boolean): string {
     return step(label, bits + notes);
   };
 
-  const songsStep = (moments: string[]) => {
+  const songsStep = (title: string, moments: string[]) => {
     const names = songNames(moments);
     return step(
-      "Louvor e adoração",
+      title,
       names.length ? `<ol class="songs">${names.map((n) => `<li>${n}</li>`).join("")}</ol>` : '<span class="empty">— sem músicas —</span>',
     );
   };
@@ -147,11 +148,13 @@ function liturgyHtml(detail: ServiceDetail, isCeia: boolean): string {
 
   const steps = [
     momentStep("boas_vindas", "Boas vindas"),
-    songsStep(["abertura", "adoracao"]),
-    momentStep("leitura_oracao", "Leitura e oração"),
+    songsStep("Louvor", ["abertura"]),
+    momentStep("leitura", "Leitura bíblica"),
+    songsStep("Adoração", ["adoracao"]),
+    momentStep("oracao", "Oração"),
     step("Pregação", sermon ? `<table>${sermon}</table>` : '<span class="empty">—</span>'),
     ...(isCeia ? [step("Ceia", communionPeople || '<span class="empty">—</span>')] : []),
-    songsStep(["final", "outro"]),
+    songsStep("Louvor", ["final", "outro"]),
     momentStep("oferta", "Oferta"),
     momentStep("anuncios", "Anúncios"),
     momentStep("despedida", "Despedida"),

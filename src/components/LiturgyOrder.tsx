@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { MomentKey, PersonLite, ServiceDetail, ServiceHeader, ServiceMoment } from "../lib/types";
-import { MOMENT_LABEL, songsAfter, songsBefore } from "../lib/liturgy";
+import { MOMENT_LABEL, songsAfter, songsBefore, songsWorship } from "../lib/liturgy";
 import { PersonPicker, PersonChip } from "./PersonPicker";
 
 interface LiturgyOrderProps {
@@ -17,7 +17,7 @@ interface LiturgyOrderProps {
 }
 
 // The service read as an ordered outline. Each step is a numbered row; the
-// sermon and the two worship blocks carry their own detail.
+// sermon and the worship blocks carry their own detail.
 export function LiturgyOrder(props: LiturgyOrderProps) {
   const { detail, isCeia, people, preacherOptions, editable, saving, onSaveHeader, onSaveMoment } = props;
   const momentOf = (key: MomentKey) => detail.moments.find((m) => m.moment === key);
@@ -37,17 +37,30 @@ export function LiturgyOrder(props: LiturgyOrderProps) {
       onSave={onSaveMoment}
     />,
   );
-  push("louvor1", <SongsRow key="louvor1" title="Louvor e adoração" songs={songsBefore(detail.songs)} />);
+  push("louvor1", <SongsRow key="louvor1" title="Louvor" songs={songsBefore(detail.songs)} />);
   push(
-    "leitura_oracao",
+    "leitura",
     <MomentRow
-      key="leitura_oracao"
-      moment="leitura_oracao"
-      data={momentOf("leitura_oracao")}
+      key="leitura"
+      moment="leitura"
+      data={momentOf("leitura")}
       people={people}
       editable={editable}
       saving={saving}
       withScripture
+      onSave={onSaveMoment}
+    />,
+  );
+  push("adoracao", <SongsRow key="adoracao" title="Adoração" songs={songsWorship(detail.songs)} />);
+  push(
+    "oracao",
+    <MomentRow
+      key="oracao"
+      moment="oracao"
+      data={momentOf("oracao")}
+      people={people}
+      editable={editable}
+      saving={saving}
       onSave={onSaveMoment}
     />,
   );
@@ -65,7 +78,7 @@ export function LiturgyOrder(props: LiturgyOrderProps) {
   if (isCeia) {
     push("ceia", <CommunionRow key="ceia" detail={detail} />);
   }
-  push("louvor2", <SongsRow key="louvor2" title="Louvor e adoração" songs={songsAfter(detail.songs)} />);
+  push("louvor2", <SongsRow key="louvor2" title="Louvor" songs={songsAfter(detail.songs)} />);
   for (const key of ["oferta", "anuncios", "despedida"] as MomentKey[]) {
     push(
       key,
@@ -104,7 +117,7 @@ function StepTitle({ children }: { children: React.ReactNode }) {
   return <h3 className="text-sm font-semibold">{children}</h3>;
 }
 
-/** Welcome / reading+prayer / offering / announcements / farewell. */
+/** Welcome / reading / prayer / offering / announcements / farewell. */
 function MomentRow({
   moment,
   data,

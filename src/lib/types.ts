@@ -117,7 +117,7 @@ export interface ServiceHeader {
   leader_name: string | null;
 }
 
-export type MomentKey = "boas_vindas" | "leitura_oracao" | "oferta" | "anuncios" | "despedida";
+export type MomentKey = "boas_vindas" | "leitura" | "oracao" | "oferta" | "anuncios" | "despedida";
 
 export interface ServiceMoment {
   id: string;

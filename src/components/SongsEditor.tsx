@@ -3,10 +3,10 @@ import { useState } from "react";
 import type { Song, SongInput, SongMoment } from "../lib/types";
 
 const MOMENTS: { value: SongMoment; label: string }[] = [
-  { value: "abertura", label: "Abertura" },
+  { value: "abertura", label: "Louvor (início)" },
   { value: "adoracao", label: "Adoração" },
   { value: "ceia", label: "Ceia" },
-  { value: "final", label: "Final" },
+  { value: "final", label: "Louvor (depois da pregação)" },
   { value: "outro", label: "Outro" },
 ];
 
