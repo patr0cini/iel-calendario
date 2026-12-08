@@ -23,6 +23,7 @@ import { HttpError, errorResponse, preflight } from "../_shared/http.ts";
 const PRODID = "-//IEL Calendario//PT";
 const UID_DOMAIN = "iel-calendario";
 const APP_URL = "https://app.iel.pt";
+const PREACHERS_SLUG = "pregadores";
 
 // RFC 5545 text escaping.
 function esc(text: string): string {
@@ -126,18 +127,21 @@ Deno.serve(async (req) => {
     const to = new Date(now.getTime() + 400 * 86400_000).toISOString();
 
     let ministryFilter: string | null = null;
+    // The Pregadores calendar shows, on each Sunday, only who preaches.
+    let preachersFeed = false;
     let calName = "Calendário IEL";
     if (mine) {
       calName = "IEL — As minhas escalas";
     } else if (ministryParam !== "all") {
       const { data: ministry } = await db
         .from("ministries")
-        .select("id, name")
+        .select("id, name, slug")
         .eq("slug", ministryParam)
         .maybeSingle();
       if (!ministry) throw new HttpError(404, `unknown ministry: ${ministryParam}`);
       ministryFilter = ministry.id as string;
       calName = `IEL — ${ministry.name}`;
+      preachersFeed = ministry.slug === PREACHERS_SLUG;
     }
 
     let eventsQuery = db
@@ -200,6 +204,15 @@ Deno.serve(async (req) => {
       }
     }
 
+    const preacherName = new Map<string, string>();
+    if (preachersFeed) {
+      const ids = [...new Set((services.data ?? []).map((s) => s.preacher_id as string | null).filter(Boolean))];
+      if (ids.length > 0) {
+        const { data } = await db.from("people").select("id, full_name").in("id", ids as string[]);
+        for (const p of data ?? []) preacherName.set(p.id as string, p.full_name as string);
+      }
+    }
+
     const stamp = utcStamp(now.toISOString());
     const lines: string[] = [
       "BEGIN:VCALENDAR",
@@ -245,12 +258,15 @@ Deno.serve(async (req) => {
       // First Sunday of the month = communion service.
       const isCeia = Number(s.service_date.slice(8, 10)) <= 7;
       const title = s.label?.trim() || (isCeia ? "Culto de Ceia" : "Culto");
+      const preacher = preachersFeed && s.preacher_id ? preacherName.get(s.preacher_id as string) : null;
       const summary = mine
         ? `${title} — ${rosterLines.join(", ")}`
-        : s.theme ? `${title} — ${s.theme}` : title;
+        : preachersFeed
+          ? `${title} — ${preacher ?? "pregador por definir"}`
+          : s.theme ? `${title} — ${s.theme}` : title;
       const detail = [
-        mine && s.theme && `Tema: ${s.theme}`,
-        !mine && rosterLines.length > 0 && `Escala (${ministryName.get(ministryFilter!) ?? ""}):\n${rosterLines.join("\n")}`,
+        (mine || preachersFeed) && s.theme && `Tema: ${s.theme}`,
+        !mine && !preachersFeed && rosterLines.length > 0 && `Escala (${ministryName.get(ministryFilter!) ?? ""}):\n${rosterLines.join("\n")}`,
         s.scripture && `Texto: ${s.scripture}`,
         `${APP_URL}/culto/${s.service_date}`,
       ]
